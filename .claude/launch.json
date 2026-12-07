@@ -3,7 +3,8 @@
   "configurations": [
     {
       "name": "packspace",
-      "url": "http://localhost:8420",
+      "runtimeExecutable": "powershell",
+      "runtimeArgs": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".claude/serve.ps1", "8420"],
       "port": 8420
     }
   ]

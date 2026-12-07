@@ -13,6 +13,12 @@ No build step or install is needed. From the project folder:
 python3 -m http.server 8420
 ```
 
+No Python? On Windows, this PowerShell script serves the folder the same way:
+
+```bash
+powershell -ExecutionPolicy Bypass -File .claude/serve.ps1 8420
+```
+
 Then open http://localhost:8420. On a desktop the app is shown in a phone frame;
 on a phone it fills the screen.
 
@@ -33,7 +39,7 @@ on a phone it fills the screen.
 | Stage | Scope | Report sections | Status |
 |---|---|---|---|
 | 1 | Shell, tabs, live floor-plan map, list view, favorites strip | 4.2, 4.3 | Done |
-| 2 | Filters, search, room details sheet, favorite star | 4.4, 4.5 | |
+| 2 | Filters, search, room details sheet, favorite star | 4.4, 4.5 | Done |
 | 3 | Sign-in, reserve, confirmation, QR check-in | 4.1, 4.6–4.8 | |
 | 4 | First-come room updates, My Bookings, cancel | 4.9, 4.10 | |
 | 5 | Alerts, notifications, profile, demo clock controls | 4.11 | |
