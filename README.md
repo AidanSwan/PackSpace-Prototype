@@ -31,13 +31,14 @@ on a phone it fills the screen.
   "Unknown" after 2 hours.
 - Other students' first-come updates are simulated every few demo minutes, so the
   map changes while you watch.
-- To start over, run `PS.reset()` in the browser console (a reset button comes in
-  a later stage).
+- To start over, use Profile → Reset demo data (or run `PS.reset()` in the browser console).
 - Sign-in is simulated: "Sign in with UNR NetID" signs in the demo persona (Carlos, `cmendoza`). Browsing needs no account; reserving, checking in and first-come updates ask for sign-in once. `PackSpaceApp.signOut()` signs out again.
 - The camera is simulated: the scan screen finds the room's door code after about 2 seconds. Under the scanner, "Scan a different room's code" shows the wrong-door error, and the typed-code fallback shows the room's 4-letter code as a prototype hint.
 - First-come claims fade to Unknown after 2 hours of demo time. "Still here (renew)" restarts the fade, and the reminder time shown on the sheet is 15 minutes before it. To watch a fade without waiting, run `PS.jump(125)` in the console.
 - My Bookings lists upcoming bookings (change time, cancel with a confirmation dialog, end early once in use) and a History tab. Bookings that were auto-released today appear under "Released" with a Rebook button. Rebook opens the reserve screen with the same room, start time and length on the first day it is free; the student still taps Confirm.
-- Check-in opens 10 minutes before a booking starts and closes 15 minutes after. To try it without waiting, reserve a room for the next quarter hour, then run `PS.jump(5)` in the console to move the demo clock forward 5 minutes (clock controls come in Stage 5).
+- Check-in opens 10 minutes before a booking starts and closes 15 minutes after. To try it without waiting, reserve a room for the next quarter hour, then use Profile → Prototype tools → Skip ahead (or run `PS.jump(5)` in the console).
+- Alerts: each watch (a building, floor or room, optionally for a time window today) fires once when a matching room opens up, then switches itself off; switching it back on re-arms it. The seeded KC floor 3 watch fires at 10:05 when KC 314's unchecked-in booking auto-releases, which reproduces the notification in P3 Figure 12. The master switch and the two reminder switches (booking starts soon, booking auto-released) silence everything they cover. Notifications appear as a banner at the top of the phone and are kept in a Recent list on the Alerts screen; tapping one opens that room's details. Your own cancellations and "I just left" taps don't alert you.
+- Profile → Prototype tools sets the demo clock speed (real time, 1 min per second, 5 min per second), skips ahead 10 min, 30 min or 2 hr, and resets all demo data.
 
 ## Build stages
 
@@ -47,5 +48,5 @@ on a phone it fills the screen.
 | 2 | Filters, search, room details sheet, favorite star | 4.4, 4.5 | Done |
 | 3 | Sign-in, reserve, confirmation, QR check-in | 4.1, 4.6–4.8 | Done |
 | 4 | First-come room updates, My Bookings, cancel | 4.9, 4.10 | Done |
-| 5 | Alerts, notifications, profile, demo clock controls | 4.11 | |
+| 5 | Alerts, notifications, profile, demo clock controls | 4.11 | Done |
 | 6 | Staff console | 4.12 | |

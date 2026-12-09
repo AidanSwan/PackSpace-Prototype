@@ -388,6 +388,51 @@ h1 { margin: 0; font-size: 26px; font-weight: 800; color: var(--navy); letter-sp
 .modal .btn { margin-top: 12px; }
 .modal .btn.ghost { margin-top: 8px; color: var(--navy); }
 
+/* ---------- Stage 5: alerts, notifications, profile ---------- */
+.tab-ic { position: relative; display: inline-flex; }
+.tab-badge { position: absolute; top: -5px; right: -9px; min-width: 17px; height: 17px; border-radius: 9px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 800; display: grid; place-items: center; padding: 0 4px; }
+.switch { width: 50px; height: 30px; border-radius: 15px; background: var(--grey-line); position: relative; flex: none; transition: background .2s; }
+.switch span { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .3); transition: transform .2s; }
+.switch[aria-checked="true"] { background: var(--green); }
+.switch[aria-checked="true"] span { transform: translateX(20px); }
+.master { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #e3ebf6; border-radius: 14px; padding: 12px 14px; }
+.master b { font-size: 15px; display: block; }
+.master small { font-size: 12.5px; color: var(--ink-2); }
+.al-row { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 14px; box-shadow: var(--shadow); padding: 12px 14px; width: 100%; text-align: left; }
+.al-main { flex: 1; min-width: 0; }
+.al-title { font-weight: 800; font-size: 15px; }
+.al-sub { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; line-height: 1.4; }
+.link.small { font-size: 12.5px; padding: 0; }
+.notif-row .ic { color: var(--ink-3); font-size: 18px; }
+.dim { opacity: .5; }
+.btn.outline { background: #fff; color: var(--navy); border: 1.5px solid var(--navy-2); margin-top: 12px; }
+.btn.danger-outline { background: #fff; color: var(--red); border: 1.5px solid var(--red-line); }
+.selwrap { position: relative; display: block; }
+.selwrap select { width: 100%; appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; color: var(--ink); padding: 11px 36px 11px 12px; border: 1.5px solid var(--line); border-radius: 12px; background: #fff; cursor: pointer; }
+.selwrap .ic { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; font-size: 15px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+
+/* notification banner (a push notification arriving in the app) */
+.notif { position: absolute; top: 6px; left: 10px; right: 10px; z-index: 70; display: flex; gap: 10px; text-align: left; background: rgba(255, 255, 255, .98); border-radius: 18px; padding: 10px 12px; box-shadow: 0 8px 28px rgba(10, 20, 40, .3); animation: dropIn .3s cubic-bezier(.2, .8, .3, 1); }
+@keyframes dropIn { from { transform: translateY(-130%); opacity: 0; } }
+.notif .app-ico { width: 34px; height: 34px; border-radius: 10px; background: var(--navy); color: #fff; font-weight: 800; display: grid; place-items: center; flex: none; }
+.nb-body { flex: 1; min-width: 0; display: block; }
+.nb-top { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--ink-2); }
+.nb-top b { color: var(--ink); }
+.nb-text { display: block; font-size: 13.5px; line-height: 1.35; margin-top: 1px; }
+
+/* profile */
+.card { background: #fff; border-radius: 16px; box-shadow: var(--shadow); padding: 14px; }
+.card .btn { margin-top: 12px; }
+.acct { display: flex; align-items: center; gap: 12px; }
+.acct-main { flex: 1; min-width: 0; }
+.avatar { width: 48px; height: 48px; border-radius: 50%; background: var(--navy); color: #fff; font-weight: 800; font-size: 17px; display: grid; place-items: center; flex: none; }
+.tools .clock { font-size: 30px; font-weight: 800; color: var(--navy); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.tools .seg { margin: 6px 0 0; }
+.tools .hint { margin-top: 12px; }
+.tools-label { margin-top: 12px; }
+.tools .bk-actions { margin-top: 6px; }
+
 /* ---------- Placeholders for later stages ---------- */
 .placeholder { margin-top: 40px; text-align: center; color: var(--ink-2); font-size: 14px; line-height: 1.5; }
 .placeholder .ic { font-size: 40px; color: var(--ink-3); margin-bottom: 10px; }

@@ -10,6 +10,7 @@
  * (FR9, FR10). These are full screens (ui.screen) layered over the tabs.
  * Stage 4: first-come status updates with renew and fade (FR12), My Bookings
  * with change time, cancel confirmation, end early and rebook (FR8, FR16).
+ * Stage 5: alerts + watches (FR13), notifications (FR14), profile and demo clock tools.
  *
  * Rendering is deliberately simple: each state change re-renders the
  * current screen from a template string, and clicks are handled by one
@@ -41,7 +42,9 @@
     pending: null,      // action to run once the student signs in
     keep: true,         // "Keep me signed in on this device" (on by default, per P3 4.1)
     bkTab: 'upcoming',  // My Bookings segment: upcoming | history
-    dialog: null,       // null | { kind: 'cancel' | 'end', id } confirmation dialog
+    dialog: null,       // null | { kind: 'cancel' | 'end' | 'reset', id } confirmation dialog
+    draft: null,        // the watch being set up in the add-watch sheet
+    banner: null,       // { id, shownAt } notification banner at the top of the phone
   };
   const $phone = document.getElementById('phone');
 
@@ -361,15 +364,12 @@
       am + fcNote + renderTimeline(r, t) + '<div class="sheet-actions">' + action + '</div>');
   }
 
-  function renderPlaceholder(title, stage, iconName, text) {
-    return '<div class="scroll"><div class="header"><h1>' + title + '</h1></div>' +
-      '<div class="placeholder">' + icon(iconName) + '<h2>Coming in Stage ' + stage + '</h2>' + text + '</div></div>';
-  }
-
   function renderTabbar() {
     const tabs = [['rooms', 'Rooms', 'home'], ['bookings', 'Bookings', 'bookings'], ['alerts', 'Alerts', 'flag'], ['profile', 'Profile', 'user']];
     return '<nav class="tabbar" aria-label="Main">' + tabs.map(([id, label, ic]) =>
-      '<button class="tab" data-action="tab" data-tab="' + id + '"' + (ui.tab === id ? ' aria-current="page"' : '') + '>' + icon(ic) + label + '</button>').join('') + '</nav>';
+      '<button class="tab" data-action="tab" data-tab="' + id + '"' + (ui.tab === id ? ' aria-current="page"' : '') + '><span class="tab-ic">' + icon(ic) +
+        (id === 'alerts' && unreadCount() ? '<span class="tab-badge" aria-hidden="true">' + unreadCount() + '</span>' : '') + '</span>' + label +
+        (id === 'alerts' && unreadCount() ? '<span class="sr"> (' + unreadCount() + ' new)</span>' : '') + '</button>').join('') + '</nav>';
   }
 
   // ---------- Stage 3: auth gate (FR1) ----------
@@ -869,7 +869,15 @@
   }
 
   function renderDialog() {
-    const d = ui.dialog, b = bookingById(d.id), r = PS.ROOM_BY_ID[b.roomId];
+    const d = ui.dialog;
+    if (d.kind === 'reset') {
+      return '<div class="modal-backdrop" data-action="dlg-close"></div>' +
+        '<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-body">' +
+        '<h2 id="dlg-title">Reset demo data?</h2><p id="dlg-body">Bookings, claims, alerts, favorites and the demo clock go back to the starting state (10:02 AM), and you’ll be signed out.</p>' +
+        '<button class="btn danger" data-action="dlg-confirm">Reset demo data</button>' +
+        '<button class="btn ghost" id="dlg-keep" data-action="dlg-close">Keep my data</button></div>';
+    }
+    const b = bookingById(d.id), r = PS.ROOM_BY_ID[b.roomId];
     const cancel = d.kind === 'cancel';
     const title = cancel ? 'Cancel ' + r.name + ' ' + dayPhrase(b.day) + '?' : 'End ' + r.name + ' early?';
     const body = cancel
@@ -883,7 +891,7 @@
   }
 
   function openDialog(kind, id, opener) {
-    ui.dialog = { kind, id, focus: true, opener: '[data-action="' + opener.dataset.action + '"][data-booking="' + id + '"]' };
+    ui.dialog = { kind, id, focus: true, opener: '[data-action="' + opener.dataset.action + '"]' + (id ? '[data-booking="' + id + '"]' : '') };
     render();
   }
   function closeDialog() {
@@ -892,6 +900,239 @@
     render();
     const el = sel && $app.querySelector(sel);
     if (el) el.focus({ preventScroll: true });
+  }
+
+  // ---------- Stage 5: notifications engine (FR14) ----------
+
+  const seenNotifs = new Set(S().notifications.map(n => n.id));
+  let prevStatus = null;
+  let scanning = false;
+
+  const unreadCount = () => S().notifications.filter(n => !n.read).length;
+
+  function notify(kind, title, detail, roomId) {
+    const list = S().notifications;
+    list.push({ id: PS.nextId('n'), t: PS.now(), kind, title, detail, roomId: roomId || null, read: false });
+    if (list.length > 30) list.splice(0, list.length - 30);
+  }
+
+  function markRead(id) {
+    let changed = false;
+    S().notifications.forEach(n => { if (!n.read && (!id || n.id === id)) { n.read = true; changed = true; } });
+    return changed;
+  }
+
+  /** Show the newest notification as a banner, whichever tab (or the staff console) created it. */
+  function syncBanner() {
+    const list = S().notifications;
+    const fresh = list.filter(n => !seenNotifs.has(n.id));
+    fresh.forEach(n => seenNotifs.add(n.id));
+    if (fresh.length) {
+      const id = fresh[fresh.length - 1].id;
+      ui.banner = { id, shownAt: Date.now() };
+      setTimeout(() => { if (ui.banner && ui.banner.id === id) { ui.banner = null; render(); } }, 6000);
+    }
+  }
+
+  function inWindow(w, t) {
+    if (!w.window) return true;
+    const m = t % PS.DAY;
+    return Math.floor(t / PS.DAY) === w.window.day && m >= w.window.from && m < w.window.to;
+  }
+  const watchMatches = (w, r) => r.building === w.building && (w.floor == null || r.floor === w.floor) && (w.roomId == null || r.id === w.roomId);
+
+  /** True if the student's own cancel / end-early just freed the room (no need to alert them about it). */
+  function ownChange(r, t) {
+    return PS.myBookings().some(b => b.roomId === r.id && ((b.cancelledAt != null && t - b.cancelledAt < 2) || (b.endedAt != null && t - b.endedAt < 2)));
+  }
+
+  /**
+   * Compare every room's status with the last scan. A watch fires once when a matching room
+   * becomes available inside its window, then switches itself off. Reminders fire for the
+   * student's own bookings (10 minutes before the start, and when one is auto-released).
+   */
+  function scanEvents() {
+    if (scanning) return;
+    scanning = true;
+    try {
+      const t = PS.now();
+      const cur = {};
+      PS.ROOMS.forEach(r => { cur[r.id] = PS.roomStatus(r, t); });
+      let changed = false;
+
+      if (prevStatus && signedIn() && S().prefs.alertsOn) {
+        S().watches.filter(w => w.enabled && w.firedAt == null && inWindow(w, t)).forEach(w => {
+          const hit = PS.ROOMS.find(r => watchMatches(w, r) && prevStatus[r.id] !== 'available' && cur[r.id].status === 'available' &&
+            !(cur[r.id].claim && cur[r.id].claim.who === 'me') && !ownChange(r, t));
+          if (!hit) return;
+          const was = prevStatus[hit.id];
+          const claim = cur[hit.id].claim;
+          const why = hit.type === 'reservable'
+            ? (was === 'soon' ? 'a booking wasn’t checked in' : was === 'inuse' ? 'the booking ended' : 'it’s free now')
+            : (claim && claim.action === 'left' ? 'a student marked it free' : 'it’s free now');
+          notify('watch', hit.name + ' just opened up', why, hit.id);
+          w.firedAt = t;
+          w.firedRoom = hit.id;
+          w.enabled = false; // "alerts once, then stops"
+          changed = true;
+        });
+      }
+
+      if (signedIn() && S().prefs.alertsOn) {
+        PS.myBookings().forEach(b => {
+          b.notified = b.notified || {};
+          const r = PS.ROOM_BY_ID[b.roomId], start = PS.abs(b.day, b.start), state = PS.bookingState(b, t);
+          if (S().prefs.remindSoon && state === 'upcoming' && start - t > 0 && start - t <= PS.EARLY_CHECKIN_MIN && !b.notified.soon && b.checkedInAt == null) {
+            notify('soon', r.name + ' starts in ' + Math.ceil(start - t) + ' min', 'check-in is open, so scan the door code when you arrive', r.id);
+            b.notified.soon = true; changed = true;
+          }
+          if (S().prefs.remindReleased && state === 'released' && t - (start + PS.CHECKIN_MIN) <= 60 && !b.notified.released) {
+            notify('released', 'Your ' + r.name + ' booking was released', 'nobody checked in within ' + PS.CHECKIN_MIN + ' minutes', r.id);
+            b.notified.released = true; changed = true;
+          }
+        });
+      }
+
+      prevStatus = {};
+      for (const id in cur) prevStatus[id] = cur[id].status;
+      if (changed) PS.save();
+    } finally { scanning = false; }
+  }
+
+  function renderBanner() {
+    if (!ui.banner) return '';
+    const n = S().notifications.find(x => x.id === ui.banner.id);
+    if (!n) return '';
+    return '<button class="notif" data-action="notif-open" data-notif="' + n.id + '" aria-label="Notification: ' + esc(n.title) + ', ' + esc(n.detail) + '. Tap to view.">' +
+      '<span class="app-ico" aria-hidden="true">P</span><span class="nb-body">' +
+      '<span class="nb-top"><b>PackSpace</b><span>now</span></span>' +
+      '<span class="nb-text"><b>' + esc(n.title) + '</b> — ' + esc(n.detail) + '. Tap to view.</span></span></button>';
+  }
+
+  /** Jump to a room's details from a notification or the inbox. */
+  function openRoomById(id) {
+    const r = PS.ROOM_BY_ID[id];
+    if (ui.screen && ui.screen.timer) clearTimeout(ui.screen.timer);
+    ui.screen = null; ui.dialog = null; ui.search = null;
+    ui.tab = 'rooms';
+    S().prefs.building = r.building;
+    S().prefs.floor = r.floor;
+    ui.sheet = { kind: 'room', id };
+    ui.sheetAnim = true;
+    sheetOpener = null;
+    PS.save();
+  }
+
+  // ---------- Stage 5: Alerts screen (FR13) ----------
+
+  const sw = (on, action, attrs, label) =>
+    '<button class="switch" role="switch" aria-checked="' + on + '" aria-label="' + esc(label) + '" data-action="' + action + '" ' + attrs + '><span></span></button>';
+
+  function watchLabel(w) {
+    if (w.roomId) { const r = PS.ROOM_BY_ID[w.roomId]; return (isFav(r.id) ? '★ ' : '') + r.name; }
+    return PS.BUILDINGS[w.building].short + ' · ' + (w.floor != null ? 'Floor ' + w.floor : 'all floors');
+  }
+
+  function watchSub(w, t) {
+    if (w.firedAt != null) return 'Alerted at ' + PS.fmt(w.firedAt % PS.DAY) + ' · switch on to watch again';
+    const when = w.window
+      ? (w.window.day === Math.floor(t / PS.DAY) ? 'Today' : PS.dayName(w.window.day)) + ' ' + PS.fmt(w.window.from) + ' – ' + PS.fmtA(w.window.to)
+      : 'Any time';
+    return when + ' · alerts once, then stops';
+  }
+
+  function renderAlerts(t) {
+    const head = '<div class="header"><h1>Alerts</h1></div>';
+    if (!signedIn()) {
+      return '<div class="scroll" data-scroll="alerts">' + head +
+        '<div class="placeholder">' + icon('flag') + '<h2>Know when a room opens up</h2>Sign in to watch a building, floor or room and get one alert when it’s free.' +
+        '<button class="btn" data-action="al-signin">Sign in with UNR NetID</button></div></div>';
+    }
+    const p = S().prefs;
+    const watches = S().watches.map(w =>
+      '<div class="al-row"><div class="al-main"><div class="al-title">' + esc(watchLabel(w)) + '</div><div class="al-sub">' + esc(watchSub(w, t)) +
+      ' · <button class="link small" data-action="remove-watch" data-watch="' + w.id + '" aria-label="Remove watch ' + esc(watchLabel(w)) + '">Remove</button></div></div>' +
+      sw(w.enabled, 'toggle-watch', 'data-watch="' + w.id + '"', 'Watch ' + watchLabel(w)) + '</div>').join('');
+    const recent = S().notifications.slice().reverse().slice(0, 5);
+    const inbox = recent.length
+      ? '<div class="section-label">Recent</div><div class="rows">' + recent.map(n =>
+          '<button class="al-row notif-row" data-action="notif-open" data-notif="' + n.id + '"><div class="al-main"><div class="al-title">' + esc(n.title) + '</div>' +
+          '<div class="al-sub">' + esc(n.detail.charAt(0).toUpperCase() + n.detail.slice(1)) + ' · ' + PS.fmt(n.t % PS.DAY) + '</div></div>' + icon('chevronRight') + '</button>').join('') + '</div>'
+      : '';
+    return '<div class="scroll" data-scroll="alerts">' + head +
+      '<div class="master"><div><b>All PackSpace alerts</b><small>One switch turns everything off</small></div>' + sw(p.alertsOn, 'toggle-master', '', 'All PackSpace alerts') + '</div>' +
+      '<div class="' + (p.alertsOn ? '' : 'dim') + '">' +
+        '<div class="section-label">Watching</div><div class="rows">' +
+        (watches || '<div class="empty small">You’re not watching anything yet.</div>') + '</div>' +
+        '<button class="btn outline" data-action="watch-new">' + icon('plus') + 'Watch a building, floor, or room</button>' +
+        '<div class="section-label">Reminders</div><div class="rows">' +
+          '<div class="al-row"><div class="al-main"><div class="al-title">Booking starts soon</div><div class="al-sub">' + PS.EARLY_CHECKIN_MIN + ' min before a reservation</div></div>' + sw(p.remindSoon, 'toggle-remind', 'data-value="remindSoon"', 'Booking starts soon') + '</div>' +
+          '<div class="al-row"><div class="al-main"><div class="al-title">Booking auto-released</div><div class="al-sub">If you miss the ' + PS.CHECKIN_MIN + '-min check-in</div></div>' + sw(p.remindReleased, 'toggle-remind', 'data-value="remindReleased"', 'Booking auto-released') + '</div>' +
+        '</div>' +
+      '</div>' + inbox + '</div>';
+  }
+
+  // ----- add-a-watch sheet -----
+
+  function newDraft(t) {
+    const from = Math.max(PS.OPEN, Math.min(PS.CLOSE - 30, Math.floor((t % PS.DAY) / 30) * 30)); // the current half hour, so the window includes right now
+    return { building: S().prefs.building, floor: null, roomId: null, anyTime: true, from, to: Math.min(PS.CLOSE, from + 120) };
+  }
+
+  function timeOptions(from, to, current) {
+    let o = '';
+    for (let m = from; m <= to; m += 30) o += '<option value="' + m + '"' + (m === current ? ' selected' : '') + '>' + PS.fmtA(m) + '</option>';
+    return o;
+  }
+
+  function renderWatchSheet(t) {
+    const d = ui.draft;
+    const b = PS.BUILDINGS[d.building];
+    const nowMin = Math.max(PS.OPEN, Math.min(PS.CLOSE - 30, Math.floor((t % PS.DAY) / 30) * 30));
+    const rooms = PS.ROOMS.filter(r => r.building === d.building && (d.floor == null || r.floor === d.floor));
+    const chips = (list, action, key, cur) => '<div class="chips" role="group">' + list.map(([v, l]) =>
+      '<button class="chip" data-action="' + action + '" data-value="' + v + '" aria-pressed="' + (String(cur) === String(v)) + '">' + l + '</button>').join('') + '</div>';
+    const sel = (id, change, body, label) => '<label class="selwrap"><span class="sr">' + label + '</span><select id="' + id + '" data-change="' + change + '">' + body + '</select>' + icon('chevronDown') + '</label>';
+    const roomOpts = '<option value="">Any room</option>' + rooms.map(r => '<option value="' + r.id + '"' + (d.roomId === r.id ? ' selected' : '') + '>' + r.name + ' · ' + r.seats + ' seats' + (r.type === 'firstcome' ? ' · first-come' : '') + '</option>').join('');
+    const scope = d.roomId ? PS.ROOM_BY_ID[d.roomId].name : b.short + (d.floor != null ? ' floor ' + d.floor : '');
+    return sheetWrap('Watch a building, floor, or room',
+      '<div class="sheet-head"><h2>Watch rooms</h2><button class="close-btn" data-action="sheet-close" aria-label="Close">' + icon('x') + '</button></div>' +
+      '<div class="section-label">Building</div>' + chips(Object.values(PS.BUILDINGS).map(x => [x.id, x.name]), 'w-building', 'building', d.building) +
+      '<div class="section-label">Floor</div>' + chips([['any', 'Any floor']].concat(b.floors.map(f => [f, 'Floor ' + f])), 'w-floor', 'floor', d.floor == null ? 'any' : d.floor) +
+      '<div class="section-label">Room</div>' + sel('w-room', 'w-room', roomOpts, 'Room') +
+      '<div class="section-label">When</div>' + chips([['any', 'Any time'], ['today', 'Today only']], 'w-when', 'when', d.anyTime ? 'any' : 'today') +
+      (d.anyTime ? '' : '<div class="pair">' + sel('w-from', 'w-from', timeOptions(nowMin, PS.CLOSE - 30, d.from), 'From') + sel('w-to', 'w-to', timeOptions(d.from + 30, PS.CLOSE, d.to), 'To') + '</div>') +
+      '<p class="hint">You’ll get one alert when ' + esc(scope) + ' has a room that opens up' + (d.anyTime ? '' : ' between ' + PS.fmtA(d.from) + ' and ' + PS.fmtA(d.to)) + ', then the watch stops.</p>' +
+      '<button class="btn" data-action="w-save">Start watching</button>');
+  }
+
+  // ---------- Stage 5: Profile + demo tools ----------
+
+  function renderProfile(t) {
+    const u = S().user;
+    const head = '<div class="header"><h1>Profile</h1></div>';
+    const account = u
+      ? '<div class="card acct"><div class="avatar" aria-hidden="true">' + esc((u.first[0] + u.last[0]).toUpperCase()) + '</div>' +
+        '<div class="acct-main"><div class="al-title">' + esc(u.first + ' ' + u.last) + '</div><div class="al-sub">' + esc(u.netid) + ' · UNR NetID<br>' +
+        (u.keep ? 'Signed in on this device' : 'Signed in until you close this tab') + '</div></div>' +
+        '<button class="bk-btn" data-action="signout">Sign out</button></div>'
+      : '<div class="card"><div class="al-title">You’re browsing without an account</div><div class="al-sub">Sign in to reserve, check in, update first-come rooms and set alerts.</div>' +
+        '<button class="btn" data-action="profile-signin">Sign in with UNR NetID</button></div>';
+
+    const favs = S().favorites.map(id => PS.ROOM_BY_ID[id]).filter(Boolean).map(r => ({ r, st: PS.roomStatus(r, t) }));
+    const favHtml = '<div class="section-label">' + icon('star') + 'Favorites</div>' +
+      (favs.length ? '<div class="rows">' + favs.map(rowHtml).join('') + '</div>' : '<div class="empty small">Star a room from its details to keep it here.</div>');
+
+    const speed = S().clock.speed;
+    const speeds = [[1, 'Real time'], [60, '1 min/sec'], [300, '5 min/sec']].map(([n, l]) => '<button data-action="speed" data-value="' + n + '" aria-pressed="' + (speed === n) + '">' + l + '</button>').join('');
+    const jumps = [[10, '+10 min'], [30, '+30 min'], [120, '+2 hr']].map(([m, l]) => '<button class="bk-btn" data-action="jump" data-value="' + m + '">' + l + '</button>').join('');
+    const tools = '<div class="section-label">Prototype tools</div><div class="card tools">' +
+      '<div class="al-sub">Demo clock</div><div class="clock">' + PS.fmtA(Math.floor(t) % PS.DAY) + '</div>' +
+      '<div class="al-sub tools-label">Speed</div><div class="seg" role="group" aria-label="Demo clock speed">' + speeds + '</div>' +
+      '<div class="al-sub tools-label">Skip ahead</div><div class="bk-actions">' + jumps + '</div>' +
+      '<p class="hint">Bookings auto-release, claims fade and alerts fire on this clock, so you can watch them happen without waiting.</p>' +
+      '<button class="btn danger-outline" data-action="reset-ask">Reset demo data</button></div>';
+    return '<div class="scroll" data-scroll="profile">' + head + account + favHtml + tools + '</div>';
   }
 
   function renderScreen(t) {
@@ -913,12 +1154,12 @@
     const focusId = active && active.id && $app.contains(active) ? active.id : null;
     const sel = focusId && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
     const focusAction = !focusId && active && $app.contains(active) && active.dataset.action
-      ? '[data-action="' + active.dataset.action + '"]' + ['key', 'value', 'room', 'start', 'day', 'dur', 'booking'].map(k => active.dataset[k] != null ? '[data-' + k + '="' + active.dataset[k] + '"]' : '').join('')
+      ? '[data-action="' + active.dataset.action + '"]' + ['key', 'value', 'room', 'start', 'day', 'dur', 'booking', 'watch', 'notif'].map(k => active.dataset[k] != null ? '[data-' + k + '="' + active.dataset[k] + '"]' : '').join('')
       : null;
 
     $phone.classList.toggle('dark', !!(ui.screen && ui.screen.kind === 'checkin'));
     if (ui.screen) {
-      $app.innerHTML = renderScreen(t);
+      $app.innerHTML = renderScreen(t) + renderBanner();
       $app.querySelectorAll('[data-scroll]').forEach(el => { if (scrolls[el.dataset.scroll] != null) el.scrollTop = scrolls[el.dataset.scroll]; });
       if (ui.screen.reveal) {
         ui.screen.reveal = false;
@@ -940,14 +1181,15 @@
     let screen;
     if (ui.tab === 'rooms') screen = ui.search != null ? renderSearch(t) : renderRooms(t);
     else if (ui.tab === 'bookings') screen = renderBookings(t);
-    else if (ui.tab === 'alerts') screen = renderPlaceholder('Alerts', 5, 'flag', 'Watch a building, floor or room and get one alert when it opens up.');
-    else screen = renderPlaceholder('Profile', 5, 'user', 'Sign-in, favorites and demo clock controls.');
+    else if (ui.tab === 'alerts') screen = renderAlerts(t);
+    else screen = renderProfile(t);
 
     let sheet = '';
     if (ui.sheet && ui.sheet.kind === 'filters') sheet = renderFilterSheet(t);
     else if (ui.sheet && ui.sheet.kind === 'room') sheet = renderRoomSheet(t);
+    else if (ui.sheet && ui.sheet.kind === 'watch') sheet = renderWatchSheet(t);
 
-    $app.innerHTML = screen + renderTabbar() + sheet + (ui.dialog ? renderDialog() : '');
+    $app.innerHTML = screen + renderTabbar() + sheet + (ui.dialog ? renderDialog() : '') + renderBanner();
     $app.querySelectorAll('[data-scroll], .sheet').forEach(el => { const k = el.dataset.scroll || 'sheet'; if (scrolls[k] != null) el.scrollTop = scrolls[k]; });
     if (focusId) {
       const el = document.getElementById(focusId);
@@ -1002,7 +1244,7 @@
     const a = el.dataset.action;
     const p = S().prefs;
     const f = ui.filters;
-    if (a === 'tab') { ui.tab = el.dataset.tab; ui.sheet = null; ui.dialog = null; render(); }
+    if (a === 'tab') { ui.tab = el.dataset.tab; ui.sheet = null; ui.dialog = null; if (ui.tab === 'alerts' && markRead()) PS.save(); else render(); }
     else if (a === 'view') { p.view = el.dataset.view; PS.save(); }
     else if (a === 'building') {
       p.building = el.dataset.building;
@@ -1142,6 +1384,56 @@
       openReserve(b.roomId, { prefill: { start: b.start, dur: b.end - b.start } });
     }
     else if (a === 'dlg-close') closeDialog();
+
+    // ----- Stage 5: alerts, watches, notifications -----
+    else if (a === 'al-signin' || a === 'profile-signin') requireAuth(a === 'al-signin' ? 'set up alerts' : 'get started', () => {});
+    else if (a === 'toggle-master') { p.alertsOn = !p.alertsOn; PS.save(); toast(p.alertsOn ? 'Alerts are on' : 'All alerts are off'); }
+    else if (a === 'toggle-remind') { p[el.dataset.value] = !p[el.dataset.value]; PS.save(); }
+    else if (a === 'toggle-watch') {
+      const w = S().watches.find(x => x.id === el.dataset.watch);
+      w.enabled = !w.enabled;
+      if (w.enabled) w.firedAt = null; // switching back on re-arms it
+      PS.save();
+    }
+    else if (a === 'remove-watch') {
+      const w = S().watches.find(x => x.id === el.dataset.watch);
+      S().watches = S().watches.filter(x => x.id !== w.id);
+      PS.save();
+      toast('Stopped watching ' + watchLabel(w));
+    }
+    else if (a === 'watch-new') requireAuth('set up alerts', () => { ui.draft = newDraft(PS.now()); openSheet({ kind: 'watch' }, el); });
+    else if (a === 'w-building') { ui.draft.building = el.dataset.value; ui.draft.floor = null; ui.draft.roomId = null; render(); }
+    else if (a === 'w-floor') { ui.draft.floor = el.dataset.value === 'any' ? null : Number(el.dataset.value); ui.draft.roomId = null; render(); }
+    else if (a === 'w-when') { ui.draft.anyTime = el.dataset.value === 'any'; render(); }
+    else if (a === 'w-save') {
+      const d = ui.draft, t = PS.now();
+      const w = { id: PS.nextId('w'), building: d.building, floor: d.floor, roomId: d.roomId, window: d.anyTime ? null : { day: Math.floor(t / PS.DAY), from: d.from, to: d.to }, enabled: true, firedAt: null };
+      S().watches.push(w);
+      ui.sheet = null; ui.draft = null;
+      PS.save();
+      toast('Watching ' + watchLabel(w) + '. One alert, then it stops.');
+    }
+    else if (a === 'notif-open') {
+      const n = S().notifications.find(x => x.id === el.dataset.notif);
+      ui.banner = null;
+      if (n) { n.read = true; if (n.roomId) { openRoomById(n.roomId); return; } }
+      PS.save();
+    }
+
+    // ----- Stage 5: profile + demo tools -----
+    else if (a === 'signout') { window.PackSpaceApp.signOut(); toast('Signed out'); }
+    else if (a === 'speed') { PS.setSpeed(Number(el.dataset.value)); toast(el.dataset.value === '1' ? 'Demo clock back to real time' : 'Demo clock running at ' + (Number(el.dataset.value) / 60) + ' min per second'); }
+    else if (a === 'jump') { PS.jump(Number(el.dataset.value)); toast('Demo clock moved ahead ' + (Number(el.dataset.value) >= 60 ? Number(el.dataset.value) / 60 + ' hr' : el.dataset.value + ' min')); }
+    else if (a === 'reset-ask') openDialog('reset', null, el);
+    else if (a === 'dlg-confirm' && ui.dialog.kind === 'reset') {
+      PS.reset();
+      ui.dialog = null; ui.sheet = null; ui.search = null; ui.banner = null; ui.draft = null;
+      ui.tab = 'rooms'; ui.filters = NO_FILTERS(); ui.bkTab = 'upcoming'; ui.pending = null;
+      ui.screen = { kind: 'signin' };
+      seenNotifs.clear(); prevStatus = null;
+      try { sessionStorage.removeItem('ps-session'); } catch (e) { /* ignore */ }
+      render();
+    }
     else if (a === 'dlg-confirm') {
       const d = ui.dialog, b = bookingById(d.id), name = PS.ROOM_BY_ID[b.roomId].name;
       ui.dialog = null;
@@ -1169,7 +1461,10 @@
   $app.addEventListener('change', e => {
     const el = e.target.closest('[data-change]');
     if (!el) return;
-    if (el.dataset.change === 'floor') { S().prefs.floor = Number(el.value); PS.save(); }
+    if (el.dataset.change === 'w-room') { ui.draft.roomId = el.value || null; render(); }
+    else if (el.dataset.change === 'w-from') { ui.draft.from = Number(el.value); if (ui.draft.to <= ui.draft.from) ui.draft.to = Math.min(PS.CLOSE, ui.draft.from + 30); render(); }
+    else if (el.dataset.change === 'w-to') { ui.draft.to = Number(el.value); render(); }
+    else if (el.dataset.change === 'floor') { S().prefs.floor = Number(el.value); PS.save(); }
     else if (el.dataset.change === 'sort') { ui.sort = el.value; render(); }
   });
 
@@ -1228,6 +1523,8 @@
         else render(); // window closed: show the released state
       }
     }
+    if (ui.banner && Date.now() - ui.banner.shownAt >= 6000) { ui.banner = null; render(); }
+    scanEvents();
     if (simulateActivity(t)) return; // save() triggers a render
     const snap = statusSnapshot(t);
     let changed = false;
@@ -1246,7 +1543,9 @@
     }
   }
 
-  PS.subscribe(() => {
+  PS.subscribe(source => {
+    if (source === 'remote') scanEvents();
+    syncBanner();
     const t = PS.now();
     const snap = statusSnapshot(t);
     for (const id in snap) {
@@ -1257,6 +1556,7 @@
   });
 
   lastStatus = statusSnapshot(PS.now());
+  scanEvents(); // first pass only records statuses so nothing fires on load
   render();
   setInterval(tick, 1000);
 
