@@ -819,7 +819,8 @@
       else actions += '<button class="bk-btn" data-action="bk-cancel" data-booking="' + b.id + '">Cancel</button>';
     }
     return '<div class="bk-card"><div class="bk-top"><div class="bk-main"><div class="bk-title">' + r.name + '</div>' +
-      '<div class="bk-sub">' + PS.BUILDINGS[r.building].short + ' · Floor ' + r.floor + ' · ' + when + '</div></div>' + bookingStatusPill(b, state, t) + '</div>' +
+      '<div class="bk-sub">' + PS.BUILDINGS[r.building].short + ' · Floor ' + r.floor + ' · ' + when + '</div>' +
+      (b.shortenReason ? '<div class="bk-sub">' + esc(b.shortenReason) + '</div>' : '') + '</div>' + bookingStatusPill(b, state, t) + '</div>' +
       (actions ? '<div class="bk-actions">' + actions + '</div>' : '') + '</div>';
   }
 
@@ -1131,6 +1132,7 @@
       '<div class="al-sub tools-label">Speed</div><div class="seg" role="group" aria-label="Demo clock speed">' + speeds + '</div>' +
       '<div class="al-sub tools-label">Skip ahead</div><div class="bk-actions">' + jumps + '</div>' +
       '<p class="hint">Bookings auto-release, claims fade and alerts fire on this clock, so you can watch them happen without waiting.</p>' +
+      '<a class="btn ghost" href="staff.html" target="_blank" rel="noopener">Open the staff console</a>' +
       '<button class="btn danger-outline" data-action="reset-ask">Reset demo data</button></div>';
     return '<div class="scroll" data-scroll="profile">' + head + account + favHtml + tools + '</div>';
   }

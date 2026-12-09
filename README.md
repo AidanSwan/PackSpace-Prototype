@@ -39,6 +39,12 @@ on a phone it fills the screen.
 - Check-in opens 10 minutes before a booking starts and closes 15 minutes after. To try it without waiting, reserve a room for the next quarter hour, then use Profile → Prototype tools → Skip ahead (or run `PS.jump(5)` in the console).
 - Alerts: each watch (a building, floor or room, optionally for a time window today) fires once when a matching room opens up, then switches itself off; switching it back on re-arms it. The seeded KC floor 3 watch fires at 10:05 when KC 314's unchecked-in booking auto-releases, which reproduces the notification in P3 Figure 12. The master switch and the two reminder switches (booking starts soon, booking auto-released) silence everything they cover. Notifications appear as a banner at the top of the phone and are kept in a Recent list on the Alerts screen; tapping one opens that room's details. Your own cancellations and "I just left" taps don't alert you.
 - Profile → Prototype tools sets the demo clock speed (real time, 1 min per second, 5 min per second), skips ahead 10 min, 30 min or 2 hr, and resets all demo data.
+- Staff console: open http://localhost:8420/staff.html (or Profile → Prototype tools → Open the staff console). It's a desktop page with three views, switchable between KC and PSAC:
+  - **Usage dashboard (FR17):** average occupancy, peak hour, no-show rate and least-used room, plus occupancy by hour and by floor, for the last 30 days or the semester. The history is simulated from a fixed seed, since the prototype has no real booking history. The "Right now" row is live.
+  - **Rooms:** every room with its live status and today's booking count.
+  - **Closures:** current, scheduled and ended closures, with Reopen now / Remove.
+- Closing a room (FR18): pick the room, a from/to date and time, and a reason students will see. Before you confirm, the panel says which bookings the closure affects. A booking already under way that keeps at least 15 minutes is cut short at the closure start; the rest are cancelled. The demo student gets a notification either way. There is no staff sign-in in the prototype.
+- The console and the student app share the same data and demo clock. Open them in two tabs side by side and a closure shows up in the student app right away: the room turns grey, can't be booked, and its sheet shows the reason.
 
 ## Build stages
 
@@ -49,4 +55,4 @@ on a phone it fills the screen.
 | 3 | Sign-in, reserve, confirmation, QR check-in | 4.1, 4.6–4.8 | Done |
 | 4 | First-come room updates, My Bookings, cancel | 4.9, 4.10 | Done |
 | 5 | Alerts, notifications, profile, demo clock controls | 4.11 | Done |
-| 6 | Staff console | 4.12 | |
+| 6 | Staff console | 4.12 | Done |

@@ -149,6 +149,7 @@
       for (let day = 0; day <= 2; day++) {
         let t = OPEN + pick([0, 0, 30, 60]);
         if (day === 0 && fixed[r.id]) t = 16 * 60 + 30; // keep the hand-placed morning intact
+        if (day === 0 && r.id === 'KC218') t = 17 * 60;  // closed for display repair until 5 PM
         while (t < CLOSE) {
           t += pick([0, 15, 30, 45, 60, 90, 120, 150]);
           const dur = pick([30, 60, 60, 90, 120]);
@@ -454,21 +455,41 @@
     save();
   }
 
+  /**
+   * FR18: close a room for [from, to). A booking that starts before the closure and
+   * keeps at least 15 minutes is cut short at the closure start; every other booking
+   * in the range is cancelled. Returns both lists so the caller can notify students.
+   */
   function closeRoom(roomId, from, to, reason) {
     const t = now();
-    const affected = affectedByClosure(roomId, from, to, t);
-    for (const b of affected) {
+    const { cancelled, shortened } = closureImpact(roomId, from, to, t);
+    for (const b of cancelled) {
       b.cancelledAt = t;
       b.cancelReason = 'Room closed by staff: ' + reason;
     }
+    for (const b of shortened) {
+      b.originalEnd = b.end;
+      b.end = from - b.day * DAY;
+      b.shortenReason = 'Ends early: room closed by staff (' + reason + ')';
+    }
     state.closures.push({ id: nextId('c'), roomId, from, to, reason, createdAt: t });
     save();
-    return affected;
+    return { cancelled, shortened };
   }
 
   function affectedByClosure(roomId, from, to, t) {
     return state.bookings.filter(b => b.roomId === roomId && holdsSlot(b, t) &&
-      abs(b.day, b.start) < to && from < abs(b.day, b.end));
+      abs(b.day, b.start) < to && from < abs(b.day, b.end))
+      .sort((a, b) => abs(a.day, a.start) - abs(b.day, b.start));
+  }
+
+  function closureImpact(roomId, from, to, t) {
+    const cancelled = [], shortened = [];
+    for (const b of affectedByClosure(roomId, from, to, t)) {
+      if (from - abs(b.day, b.start) >= CHECKIN_MIN) shortened.push(b);
+      else cancelled.push(b);
+    }
+    return { cancelled, shortened };
   }
 
   function reopen(closureId) {
@@ -476,7 +497,7 @@
     const c = state.closures.find(x => x.id === closureId);
     if (!c) return;
     if (c.from > t) state.closures = state.closures.filter(x => x.id !== closureId);
-    else c.to = Math.ceil(t);
+    else c.to = Math.floor(t); // ends now (rounding up would keep it closed until the next minute)
     save();
   }
 
@@ -543,7 +564,7 @@
     load, save, reset, subscribe, nextId,
     now, nowMin, setSpeed, jump,
     abs, bookingState, holdsSlot, roomBookings, roomStatus, lastClaim, conflicts, freeUntilFrom, myBookings,
-    closureAt, affectedByClosure, bookingEndAbs,
+    closureAt, affectedByClosure, closureImpact, bookingEndAbs,
     createBooking, moveBooking, cancelBooking, checkIn, endEarly, addClaim, closeRoom, reopen,
     fmt, fmtA, fmtShortHour, agoText, durText, dateFor, dayChip, dayName, dateLabel, WD, MONTHS,
   };

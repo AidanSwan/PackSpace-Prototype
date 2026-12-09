@@ -240,6 +240,7 @@ h1 { margin: 0; font-size: 26px; font-weight: 800; color: var(--navy); letter-sp
 
 .btn { display: block; width: 100%; text-align: center; background: var(--navy); color: #fff; font-weight: 700; font-size: 15px; border-radius: 13px; padding: 13px; margin-top: 16px; }
 .btn.ghost { background: #fff; color: var(--navy); border: 1.5px solid var(--line); margin-top: 8px; }
+a.btn { text-decoration: none; }
 .btn:disabled { background: var(--grey-line); cursor: default; }
 .sheet-actions { margin-top: 4px; }
 
