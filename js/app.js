@@ -8,6 +8,8 @@
  * Stage 3: sign-in (FR1), reserve with overlap warning (FR7), confirmation
  * with calendar + share (FR15) and QR check-in with a typed-code fallback
  * (FR9, FR10). These are full screens (ui.screen) layered over the tabs.
+ * Stage 4: first-come status updates with renew and fade (FR12), My Bookings
+ * with change time, cancel confirmation, end early and rebook (FR8, FR16).
  *
  * Rendering is deliberately simple: each state change re-renders the
  * current screen from a template string, and clicks are handled by one
@@ -38,6 +40,8 @@
     screen: S().prefs.seenWelcome ? null : { kind: 'signin' },
     pending: null,      // action to run once the student signs in
     keep: true,         // "Keep me signed in on this device" (on by default, per P3 4.1)
+    bkTab: 'upcoming',  // My Bookings segment: upcoming | history
+    dialog: null,       // null | { kind: 'cancel' | 'end', id } confirmation dialog
   };
   const $phone = document.getElementById('phone');
 
@@ -321,10 +325,13 @@
 
     let fcNote = '';
     if (r.type === 'firstcome') {
-      const c = PS.lastClaim(r.id);
-      fcNote = '<div class="note">' + (c
-        ? 'Last update: <b>' + (c.action === 'left' ? 'marked free' : 'marked in use') + ' ' + PS.agoText(Math.max(0, Math.round(t - c.t))) + '</b> by ' + (c.who === 'me' ? 'you' : 'a student') + '.'
-        : 'No updates from students yet today.') + ' Updates fade to Unknown after 2 hours.</div>';
+      const recent = (S().claims[r.id] || []).slice(-3).reverse();
+      fcNote = '<div class="note how"><b>How this status works</b>First-come rooms are kept current by students. A claim fades back to <b>Unknown</b> after 2 hours unless it’s renewed.</div>' +
+        '<div class="section-label">Recent updates</div>' +
+        (recent.length
+          ? '<ul class="updates">' + recent.map(c => '<li><span class="dot ' + c.action + '"></span><span>' + PS.fmt(c.t % PS.DAY) + ' — ' + (c.who === 'me' ? 'You' : 'A student') +
+              ' tapped <b>' + claimLabel(c) + '</b></span></li>').join('') + '</ul>'
+          : '<p class="hint" style="margin-top:0">No updates from students yet today.</p>');
     }
 
     let action;
@@ -333,12 +340,21 @@
       action = (mine ? '<button class="btn green" data-action="checkin" data-booking="' + mine.id + '">' + icon('qr') + 'Check in to your booking</button>' : '') +
         '<button class="btn' + (mine ? ' ghost' : '') + '" data-action="reserve" data-room="' + r.id + '"' + (st.status === 'closed' ? ' disabled' : '') + '>Reserve this room</button>';
     } else {
-      action = '<button class="btn" data-action="later" data-what="First-come updates" data-stage="4">I’m using this room</button>' +
-        '<button class="btn ghost" data-action="later" data-what="First-come updates" data-stage="4">I just left</button>';
+      const closed = st.status === 'closed';
+      const lc = PS.lastClaim(r.id);
+      if (st.status === 'inuse' && st.mine) {
+        action = '<div class="btn-row"><button class="btn ghost" data-action="fc-renew" data-room="' + r.id + '">Still here (renew)</button>' +
+          '<button class="btn green" data-action="fc-left" data-room="' + r.id + '">I just left</button></div>' +
+          '<p class="hint center">Reminder at ' + PS.fmt((lc.t + PS.FC_REMIND_MIN) % PS.DAY) + ' if you haven’t tapped “I just left”</p>';
+      } else {
+        action = '<button class="btn" data-action="fc-using" data-room="' + r.id + '"' + (closed ? ' disabled' : '') + '>I’m using this room</button>' +
+          (st.status === 'inuse' || st.status === 'unknown'
+            ? '<button class="btn ghost" data-action="fc-left" data-room="' + r.id + '">I just left</button>' : '');
+      }
     }
 
     return sheetWrap(r.name + ' details',
-      '<div class="sheet-head"><div><h2>' + r.name + '</h2><div class="sheet-sub">' + b.name + ' · Floor ' + r.floor + ' · ' + (r.type === 'reservable' ? 'Reservable' : 'First-come') + '</div></div>' +
+      '<div class="sheet-head"><div><h2>' + r.name + '</h2><div class="sheet-sub">' + b.name + ' · Floor ' + r.floor + ' · ' + (r.type === 'reservable' ? 'Reservable' : 'First-come, can’t be reserved') + '</div></div>' +
         '<div class="sheet-head-actions"><button class="star-btn' + (fav ? ' on' : '') + '" data-action="fav" data-room="' + r.id + '" aria-pressed="' + fav + '" aria-label="' + (fav ? 'Remove from favorites' : 'Add to favorites') + '">' + icon('star') + '</button>' +
         '<button class="close-btn" data-action="sheet-close" aria-label="Close">' + icon('x') + '</button></div></div>' +
       '<div class="sheet-status">' + statusPill(st, st.label) + '</div>' +
@@ -415,28 +431,45 @@
   const quarter = t => Math.floor((t % PS.DAY) / 15) * 15;
 
   /** Earliest start on a day whose first 15 minutes are free, or null. */
-  function firstFree(roomId, day, t) {
+  function firstFree(roomId, day, t, ex) {
     const from = day === 0 ? Math.max(PS.OPEN, quarter(t)) : PS.OPEN;
     for (let m = from; m <= PS.CLOSE - 30; m += 15) {
-      if (!PS.conflicts(roomId, day, m, m + 15, null, t).any) return m;
+      if (!PS.conflicts(roomId, day, m, m + 15, ex || null, t).any) return m;
     }
     return null;
   }
 
   /** Longest standard duration (≤ maxDur) that fits before the next booking, closure or closing time. */
-  function fitDur(roomId, day, start, t, maxDur) {
-    const limit = PS.freeUntilFrom(roomId, day, start, null, t);
+  function fitDur(roomId, day, start, t, maxDur, ex) {
+    const limit = PS.freeUntilFrom(roomId, day, start, ex || null, t);
     return [120, 90, 60, 30].find(d => d <= maxDur && start + d <= limit) || 0;
   }
 
-  function openReserve(roomId) {
-    const t = PS.now();
-    let day = 0, start = null;
-    for (; day <= 2; day++) { start = firstFree(roomId, day, t); if (start != null) break; }
-    if (start == null) { day = 0; }
-    const dur = start == null ? 60 : (fitDur(roomId, day, start, t, 60) || 30);
+  /**
+   * opts.editId: change the time of that booking (it doesn't conflict with itself).
+   * opts.prefill: { start, dur } to try first (rebook), on the first day it is free.
+   */
+  function openReserve(roomId, opts) {
+    opts = opts || {};
+    const t = PS.now(), ex = opts.editId || null;
+    let day = 0, start = null, dur = 60;
+    if (opts.editId) {
+      const b = bookingById(opts.editId);
+      day = b.day; start = b.start; dur = b.end - b.start;
+    } else if (opts.prefill) {
+      const pf = opts.prefill;
+      for (let d = 0; d <= 2 && start == null; d++) {
+        const from = d === 0 ? quarter(t) : PS.OPEN;
+        if (pf.start >= from && pf.start + pf.dur <= PS.CLOSE && !PS.conflicts(roomId, d, pf.start, pf.start + pf.dur, null, t).any) { day = d; start = pf.start; dur = pf.dur; }
+      }
+    }
+    if (start == null) {
+      for (day = 0; day <= 2; day++) { start = firstFree(roomId, day, t, ex); if (start != null) break; }
+      if (start == null) day = 0;
+      else dur = fitDur(roomId, day, start, t, 60, ex) || 30;
+    }
     ui.sheet = null;
-    ui.screen = { kind: 'reserve', roomId, day, start, dur, reveal: true };
+    ui.screen = { kind: 'reserve', roomId, day, start, dur, editId: ex, reveal: true };
     render();
   }
 
@@ -445,17 +478,17 @@
     const end = s.start == null ? null : s.start + s.dur;
     const info = { r, end, warn: null, fit: 0, other: null };
     if (s.start == null) return info;
-    const limit = PS.freeUntilFrom(r.id, s.day, s.start, null, t);
+    const limit = PS.freeUntilFrom(r.id, s.day, s.start, s.editId || null, t);
     if (end > limit) {
-      const c = PS.conflicts(r.id, s.day, s.start, end, null, t);
+      const c = PS.conflicts(r.id, s.day, s.start, end, s.editId || null, t);
       let why;
       if (c.bookings.length) why = 'overlaps a booking at ' + PS.fmt(Math.max(s.start, Math.min.apply(null, c.bookings.map(b => b.start))));
       else if (c.closures.length) why = 'overlaps a closure (' + c.closures[0].reason + ')';
       else why = 'runs past closing at ' + PS.fmtA(PS.CLOSE);
-      info.fit = fitDur(r.id, s.day, s.start, t, s.dur - 30);
+      info.fit = fitDur(r.id, s.day, s.start, t, s.dur - 30, s.editId || null);
       info.warn = { range: PS.fmt(s.start) + '–' + PS.fmt(end), why };
     }
-    const clash = PS.myBookings().find(b => b.day === s.day && b.roomId !== r.id && PS.holdsSlot(b, t) && b.start < end && s.start < b.end);
+    const clash = PS.myBookings().find(b => b.id !== s.editId && b.day === s.day && b.roomId !== r.id && PS.holdsSlot(b, t) && b.start < end && s.start < b.end);
     if (clash) info.other = PS.ROOM_BY_ID[clash.roomId].name + ' (' + PS.fmt(clash.start) + '–' + PS.fmt(clash.end) + ')';
     return info;
   }
@@ -471,7 +504,7 @@
 
     let slots = '';
     for (let m = from; m <= PS.CLOSE - 30; m += 15) {
-      const booked = PS.conflicts(r.id, s.day, m, m + 15, null, t).any;
+      const booked = PS.conflicts(r.id, s.day, m, m + 15, s.editId || null, t).any;
       slots += '<button class="chip' + (booked ? ' struck' : '') + '" data-action="res-start" data-start="' + m + '" aria-pressed="' + (s.start === m) + '"' +
         (booked ? ' disabled aria-label="' + PS.fmt(m) + ', already booked"' : '') + '>' + PS.fmt(m) + '</button>';
     }
@@ -500,15 +533,15 @@
 
     return '<div class="screen">' +
       '<div class="screen-head"><button class="icon-btn" data-action="res-back" aria-label="Back to room details">' + icon('chevronLeft') + '</button>' +
-        '<h2>Reserve ' + r.name + '</h2><span class="head-space"></span></div>' +
+        '<h2>' + (s.editId ? 'Change time · ' : 'Reserve ') + r.name + '</h2><span class="head-space"></span></div>' +
       '<div class="scroll" data-scroll="reserve">' +
         '<div class="section-label">Date</div><div class="chips">' + days + '</div>' +
         '<div class="section-label">Start time</div><div class="time-grid" data-scroll="times" role="group" aria-label="Start time">' + slots + '</div>' +
         '<div class="section-label">Duration</div>' + dur +
         warn + summary +
       '</div>' +
-      '<div class="screen-foot"><button class="btn" data-action="res-confirm"' + (ok ? '' : ' disabled') + '>Confirm reservation</button>' +
-        '<div class="step">Step 2 of 2 · Signed in as ' + esc(S().user ? S().user.netid : '') + '</div></div></div>';
+      '<div class="screen-foot"><button class="btn" data-action="res-confirm"' + (ok ? '' : ' disabled') + '>' + (s.editId ? 'Save new time' : 'Confirm reservation') + '</button>' +
+        '<div class="step">' + (s.editId ? 'Changing your booking' : 'Step 2 of 2') + ' · Signed in as ' + esc(S().user ? S().user.netid : '') + '</div></div></div>';
   }
 
   // ---------- Stage 3: confirmation (FR7, FR15) ----------
@@ -738,6 +771,129 @@
       (open ? '<button class="banner-btn" data-action="checkin" data-booking="' + b.id + '">' + icon('qr') + 'Check in</button>' : '') + '</div>';
   }
 
+  // ---------- Stage 4: first-come claims (FR12) ----------
+
+  function claimLabel(c) {
+    return c.action === 'left' ? 'I just left' : c.renewed ? 'Still here' : 'I’m using this room';
+  }
+
+  function claimRoom(id, action, renewed) {
+    requireAuth('update a first-come room', () => {
+      const name = PS.ROOM_BY_ID[id].name;
+      PS.addClaim(id, action, 'me', renewed);
+      const fade = PS.fmt((PS.now() + PS.FC_FADE_MIN) % PS.DAY);
+      if (action === 'left') toast('Thanks! ' + name + ' now shows as free.');
+      else toast(renewed ? 'Renewed. ' + name + ' stays in use until ' + fade + '.' : name + ' marked in use. It fades to Unknown at ' + fade + ' unless renewed.');
+    });
+  }
+
+  // ---------- Stage 4: My Bookings (FR8, FR16) ----------
+
+  const ACTIVE = ['upcoming', 'awaiting', 'inuse'];
+  const startAbs = b => PS.abs(b.day, b.start);
+
+  function dayPhrase(day) {
+    const n = PS.dayName(day);
+    return day === 0 || day === 1 ? n.toLowerCase() : 'on ' + n;
+  }
+
+  function bookingStatusPill(b, state, t) {
+    const start = startAbs(b);
+    if (state === 'inuse') return '<span class="pill s-inuse">' + icon('x') + 'In use · until ' + PS.fmt(b.end) + '</span>';
+    if (b.checkedInAt != null) return '<span class="pill s-available">' + icon('check') + 'Checked in</span>';
+    if (state === 'awaiting') return '<span class="pill s-soon">' + icon('clock') + 'Check in by ' + PS.fmt(b.start + PS.CHECKIN_MIN) + '</span>';
+    if (start - t <= 60) return '<span class="pill s-soon">' + icon('clock') + 'Starts in ' + Math.max(1, Math.ceil(start - t)) + ' min</span>';
+    return '';
+  }
+
+  function bookingCard(b, t) {
+    const r = PS.ROOM_BY_ID[b.roomId];
+    const state = PS.bookingState(b, t);
+    const when = PS.fmt(b.start) + '–' + PS.fmt(b.end) + (ACTIVE.includes(state) && b.checkedInAt == null ? ' · check in by ' + PS.fmt(b.start + PS.CHECKIN_MIN) : '');
+    let actions = '';
+    if (ACTIVE.includes(state)) {
+      const canCheckIn = b.checkedInAt == null && (state === 'awaiting' || t >= startAbs(b) - PS.EARLY_CHECKIN_MIN);
+      if (canCheckIn) actions += '<button class="bk-btn primary" data-action="checkin" data-booking="' + b.id + '">' + icon('qr') + 'Check in</button>';
+      if (state === 'upcoming') actions += '<button class="bk-btn" data-action="bk-change" data-booking="' + b.id + '">Change time</button>';
+      if (state === 'inuse') actions += '<button class="bk-btn" data-action="bk-end" data-booking="' + b.id + '">End early</button>';
+      else actions += '<button class="bk-btn" data-action="bk-cancel" data-booking="' + b.id + '">Cancel</button>';
+    }
+    return '<div class="bk-card"><div class="bk-top"><div class="bk-main"><div class="bk-title">' + r.name + '</div>' +
+      '<div class="bk-sub">' + PS.BUILDINGS[r.building].short + ' · Floor ' + r.floor + ' · ' + when + '</div></div>' + bookingStatusPill(b, state, t) + '</div>' +
+      (actions ? '<div class="bk-actions">' + actions + '</div>' : '') + '</div>';
+  }
+
+  function pastCard(b, t) {
+    const r = PS.ROOM_BY_ID[b.roomId];
+    const state = PS.bookingState(b, t);
+    const pill = state === 'cancelled'
+      ? '<span class="pill s-closed">' + icon('dash') + 'Cancelled</span>'
+      : state === 'released'
+        ? '<span class="pill s-soon">' + icon('clock') + 'Released · no check-in</span>'
+        : '<span class="pill s-available">' + icon('check') + 'Completed</span>';
+    const why = state === 'cancelled' && b.cancelReason ? '<div class="bk-sub">' + esc(b.cancelReason) + '</div>' : '';
+    return '<div class="bk-card"><div class="bk-top"><div class="bk-main"><div class="bk-title">' + r.name + '</div>' +
+      '<div class="bk-sub">' + PS.BUILDINGS[r.building].short + ' · Floor ' + r.floor + ' · ' + PS.fmt(b.start) + '–' + PS.fmt(b.end) + '</div>' + why + '</div>' + pill + '</div>' +
+      '<div class="bk-actions"><button class="bk-btn primary" data-action="bk-rebook" data-booking="' + b.id + '">' + icon('clock') + 'Rebook</button></div></div>';
+  }
+
+  function renderBookings(t) {
+    const head = '<div class="header"><h1>My bookings</h1></div>';
+    if (!signedIn()) {
+      return '<div class="scroll" data-scroll="bookings">' + head +
+        '<div class="placeholder">' + icon('bookings') + '<h2>Your bookings live here</h2>Sign in to see, change or cancel your reservations.' +
+        '<button class="btn" data-action="bk-signin">Sign in with UNR NetID</button></div></div>';
+    }
+    const mine = PS.myBookings();
+    const seg = '<div class="seg" role="group" aria-label="Bookings">' +
+      '<button data-action="bk-tab" data-value="upcoming" aria-pressed="' + (ui.bkTab === 'upcoming') + '">Upcoming</button>' +
+      '<button data-action="bk-tab" data-value="history" aria-pressed="' + (ui.bkTab === 'history') + '">History</button></div>';
+    const groups = (list, card) => {
+      const byDay = new Map();
+      list.forEach(b => { if (!byDay.has(b.day)) byDay.set(b.day, []); byDay.get(b.day).push(b); });
+      return Array.from(byDay.keys()).map(d => '<div class="section-label">' + PS.dayName(d) + '</div><div class="rows">' + byDay.get(d).map(b => card(b, t)).join('') + '</div>').join('');
+    };
+
+    let body;
+    if (ui.bkTab === 'upcoming') {
+      const upcoming = mine.filter(b => ACTIVE.includes(PS.bookingState(b, t))).sort((a, b) => startAbs(a) - startAbs(b));
+      const today = Math.floor(t / PS.DAY);
+      const released = mine.filter(b => b.day === today && PS.bookingState(b, t) === 'released').sort((a, b) => startAbs(a) - startAbs(b));
+      body = (upcoming.length ? groups(upcoming, bookingCard) : '<div class="empty">No upcoming bookings.<br><button class="link" data-action="tab" data-tab="rooms">Find a room</button></div>') +
+        (released.length ? '<div class="section-label">Released</div><div class="rows">' + released.map(b => pastCard(b, t)).join('') + '</div>' : '');
+    } else {
+      const past = mine.filter(b => !ACTIVE.includes(PS.bookingState(b, t))).sort((a, b) => startAbs(b) - startAbs(a));
+      body = past.length ? groups(past, pastCard) : '<div class="empty">No past bookings yet.</div>';
+    }
+    return '<div class="scroll" data-scroll="bookings-' + ui.bkTab + '">' + head + seg + body + '</div>';
+  }
+
+  function renderDialog() {
+    const d = ui.dialog, b = bookingById(d.id), r = PS.ROOM_BY_ID[b.roomId];
+    const cancel = d.kind === 'cancel';
+    const title = cancel ? 'Cancel ' + r.name + ' ' + dayPhrase(b.day) + '?' : 'End ' + r.name + ' early?';
+    const body = cancel
+      ? PS.fmtA(b.start) + ' – ' + PS.fmtA(b.end) + ' will be released to other students right away. This can’t be undone.'
+      : 'The rest of your booking, until ' + PS.fmtA(b.end) + ', will be released to other students right away.';
+    return '<div class="modal-backdrop" data-action="dlg-close"></div>' +
+      '<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-body">' +
+      '<h2 id="dlg-title">' + esc(title) + '</h2><p id="dlg-body">' + esc(body) + '</p>' +
+      '<button class="btn danger" data-action="dlg-confirm">' + (cancel ? 'Cancel booking' : 'End booking now') + '</button>' +
+      '<button class="btn ghost" id="dlg-keep" data-action="dlg-close">' + (cancel ? 'Keep booking' : 'Keep room') + '</button></div>';
+  }
+
+  function openDialog(kind, id, opener) {
+    ui.dialog = { kind, id, focus: true, opener: '[data-action="' + opener.dataset.action + '"][data-booking="' + id + '"]' };
+    render();
+  }
+  function closeDialog() {
+    const sel = ui.dialog && ui.dialog.opener;
+    ui.dialog = null;
+    render();
+    const el = sel && $app.querySelector(sel);
+    if (el) el.focus({ preventScroll: true });
+  }
+
   function renderScreen(t) {
     const k = ui.screen.kind;
     if (k === 'signin') return renderSignIn();
@@ -783,7 +939,7 @@
 
     let screen;
     if (ui.tab === 'rooms') screen = ui.search != null ? renderSearch(t) : renderRooms(t);
-    else if (ui.tab === 'bookings') screen = renderPlaceholder('My bookings', 4, 'bookings', 'Upcoming bookings, history, change time and cancel.');
+    else if (ui.tab === 'bookings') screen = renderBookings(t);
     else if (ui.tab === 'alerts') screen = renderPlaceholder('Alerts', 5, 'flag', 'Watch a building, floor or room and get one alert when it opens up.');
     else screen = renderPlaceholder('Profile', 5, 'user', 'Sign-in, favorites and demo clock controls.');
 
@@ -791,7 +947,7 @@
     if (ui.sheet && ui.sheet.kind === 'filters') sheet = renderFilterSheet(t);
     else if (ui.sheet && ui.sheet.kind === 'room') sheet = renderRoomSheet(t);
 
-    $app.innerHTML = screen + renderTabbar() + sheet;
+    $app.innerHTML = screen + renderTabbar() + sheet + (ui.dialog ? renderDialog() : '');
     $app.querySelectorAll('[data-scroll], .sheet').forEach(el => { const k = el.dataset.scroll || 'sheet'; if (scrolls[k] != null) el.scrollTop = scrolls[k]; });
     if (focusId) {
       const el = document.getElementById(focusId);
@@ -799,6 +955,11 @@
     } else if (focusAction) {
       const el = $app.querySelector(focusAction);
       if (el) el.focus();
+    }
+    if (ui.dialog && ui.dialog.focus) {
+      ui.dialog.focus = false;
+      const keep = document.getElementById('dlg-keep');
+      if (keep) keep.focus({ preventScroll: true });
     }
     if (ui.sheetAnim) {
       ui.sheetAnim = false;
@@ -812,6 +973,8 @@
   let toastTimer = null;
   function toast(msg) {
     $toast.textContent = msg;
+    // keep it clear of the buttons at the bottom of sheets, dialogs and full screens
+    $toast.classList.toggle('top', !!(ui.sheet || ui.screen || ui.dialog));
     $toast.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => $toast.classList.remove('show'), 2400);
@@ -839,7 +1002,7 @@
     const a = el.dataset.action;
     const p = S().prefs;
     const f = ui.filters;
-    if (a === 'tab') { ui.tab = el.dataset.tab; ui.sheet = null; render(); }
+    if (a === 'tab') { ui.tab = el.dataset.tab; ui.sheet = null; ui.dialog = null; render(); }
     else if (a === 'view') { p.view = el.dataset.view; PS.save(); }
     else if (a === 'building') {
       p.building = el.dataset.building;
@@ -902,17 +1065,16 @@
       requireAuth('reserve ' + PS.ROOM_BY_ID[id].name, () => openReserve(id));
     }
     else if (a === 'res-back') {
-      const id = ui.screen.roomId;
+      const id = ui.screen.roomId, edit = ui.screen.editId;
       ui.screen = null;
-      ui.sheet = { kind: 'room', id };
-      ui.sheetAnim = true;
+      if (!edit) { ui.sheet = { kind: 'room', id }; ui.sheetAnim = true; }
       render();
     }
     else if (a === 'res-day') {
       const s = ui.screen, t = PS.now(), day = Number(el.dataset.day);
       s.day = day;
-      const valid = s.start != null && !PS.conflicts(s.roomId, day, s.start, s.start + 15, null, t).any && (day !== 0 || s.start >= quarter(t));
-      if (!valid) s.start = firstFree(s.roomId, day, t);
+      const valid = s.start != null && !PS.conflicts(s.roomId, day, s.start, s.start + 15, s.editId || null, t).any && (day !== 0 || s.start >= quarter(t));
+      if (!valid) s.start = firstFree(s.roomId, day, t, s.editId || null);
       s.reveal = true;
       render();
     }
@@ -922,6 +1084,14 @@
       const s = ui.screen, t = PS.now();
       if (s.start == null) return;
       if (s.day === 0 && s.start + s.dur <= t % PS.DAY) { toast('That time has already passed'); return; }
+      if (s.editId) {
+        const res = PS.moveBooking(s.editId, s.day, s.start, s.start + s.dur);
+        if (!res.ok) { toast('That time was just taken. Pick another.'); render(); return; }
+        ui.screen = null; ui.tab = 'bookings';
+        toast('Moved to ' + PS.dayName(s.day).toLowerCase() + ' ' + PS.fmt(s.start) + '–' + PS.fmt(s.start + s.dur));
+        render();
+        return;
+      }
       const res = PS.createBooking(s.roomId, s.day, s.start, s.start + s.dur);
       if (!res.ok) { toast('That time was just taken. Pick another.'); render(); return; }
       ui.screen = { kind: 'confirm', id: res.booking.id };
@@ -955,6 +1125,30 @@
     }
     else if (a === 'ci-camera') { startScan(); render(); }
     else if (a === 'ci-submit') submitCode();
+
+    // ----- Stage 4: first-come claims -----
+    else if (a === 'fc-using') claimRoom(el.dataset.room, 'using', false);
+    else if (a === 'fc-renew') claimRoom(el.dataset.room, 'using', true);
+    else if (a === 'fc-left') claimRoom(el.dataset.room, 'left', false);
+
+    // ----- Stage 4: My Bookings -----
+    else if (a === 'bk-signin') requireAuth('see your bookings', () => {});
+    else if (a === 'bk-tab') { ui.bkTab = el.dataset.value; render(); }
+    else if (a === 'bk-change') { const b = bookingById(el.dataset.booking); openReserve(b.roomId, { editId: b.id }); }
+    else if (a === 'bk-cancel') openDialog('cancel', el.dataset.booking, el);
+    else if (a === 'bk-end') openDialog('end', el.dataset.booking, el);
+    else if (a === 'bk-rebook') {
+      const b = bookingById(el.dataset.booking);
+      openReserve(b.roomId, { prefill: { start: b.start, dur: b.end - b.start } });
+    }
+    else if (a === 'dlg-close') closeDialog();
+    else if (a === 'dlg-confirm') {
+      const d = ui.dialog, b = bookingById(d.id), name = PS.ROOM_BY_ID[b.roomId].name;
+      ui.dialog = null;
+      if (d.kind === 'cancel') { PS.cancelBooking(b.id, 'Cancelled by you'); toast(name + ' booking cancelled'); }
+      else { PS.endEarly(b.id); toast(name + ' released. Thanks for freeing it up!'); }
+      render();
+    }
   });
 
   $app.addEventListener('input', e => {
@@ -981,7 +1175,8 @@
 
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (ui.screen) {
+    if (ui.dialog) closeDialog();
+    else if (ui.screen) {
       const k = ui.screen.kind;
       if (k === 'signin') leaveSignIn();
       else if (k === 'reserve') $app.querySelector('[data-action="res-back"]').click();

@@ -35,6 +35,8 @@ on a phone it fills the screen.
   a later stage).
 - Sign-in is simulated: "Sign in with UNR NetID" signs in the demo persona (Carlos, `cmendoza`). Browsing needs no account; reserving, checking in and first-come updates ask for sign-in once. `PackSpaceApp.signOut()` signs out again.
 - The camera is simulated: the scan screen finds the room's door code after about 2 seconds. Under the scanner, "Scan a different room's code" shows the wrong-door error, and the typed-code fallback shows the room's 4-letter code as a prototype hint.
+- First-come claims fade to Unknown after 2 hours of demo time. "Still here (renew)" restarts the fade, and the reminder time shown on the sheet is 15 minutes before it. To watch a fade without waiting, run `PS.jump(125)` in the console.
+- My Bookings lists upcoming bookings (change time, cancel with a confirmation dialog, end early once in use) and a History tab. Bookings that were auto-released today appear under "Released" with a Rebook button. Rebook opens the reserve screen with the same room, start time and length on the first day it is free; the student still taps Confirm.
 - Check-in opens 10 minutes before a booking starts and closes 15 minutes after. To try it without waiting, reserve a room for the next quarter hour, then run `PS.jump(5)` in the console to move the demo clock forward 5 minutes (clock controls come in Stage 5).
 
 ## Build stages
@@ -44,6 +46,6 @@ on a phone it fills the screen.
 | 1 | Shell, tabs, live floor-plan map, list view, favorites strip | 4.2, 4.3 | Done |
 | 2 | Filters, search, room details sheet, favorite star | 4.4, 4.5 | Done |
 | 3 | Sign-in, reserve, confirmation, QR check-in | 4.1, 4.6–4.8 | Done |
-| 4 | First-come room updates, My Bookings, cancel | 4.9, 4.10 | |
+| 4 | First-come room updates, My Bookings, cancel | 4.9, 4.10 | Done |
 | 5 | Alerts, notifications, profile, demo clock controls | 4.11 | |
 | 6 | Staff console | 4.12 | |

@@ -445,9 +445,11 @@
     save();
   }
 
-  function addClaim(roomId, action, who) {
+  function addClaim(roomId, action, who, renewed) {
     if (!state.claims[roomId]) state.claims[roomId] = [];
-    state.claims[roomId].push({ t: now(), action, who: who || 'me' });
+    const claim = { t: now(), action, who: who || 'me' };
+    if (renewed) claim.renewed = true; // "Still here": keeps the original since-time, restarts the fade
+    state.claims[roomId].push(claim);
     if (state.claims[roomId].length > 30) state.claims[roomId].splice(0, state.claims[roomId].length - 30);
     save();
   }
